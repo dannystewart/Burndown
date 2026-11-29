@@ -38,7 +38,7 @@ Burndown reads the credentials the provider apps and CLIs already store on your 
 
 A provider you haven't signed into is left out of the popover entirely rather than shown as an error, with a line in the footer noting its absence, so the window only lists what you actually use.
 
-It only ever reads them. It never writes, refreshes, or rotates any credential. Claude and Codex both rotate refresh tokens, so refreshing from a second process would invalidate the CLI's own session — and Burndown applies that rule to every provider rather than owning the credential lifecycle for some and not others. If a token expires, Burndown says so and you re-authenticate with that provider as usual.
+Burndown never writes, refreshes, or rotates credentials in a provider's store. If your Claude or Codex sign-in expires, click the command in the popover to run the installed CLI in the background. The CLI opens your browser and saves its own credentials when you finish signing in; Burndown then updates usage. If Burndown can't find the CLI, you can still run the displayed command in Terminal.
 
 The access tokens go to the providers' own usage endpoints and nowhere else. There is no server, no telemetry, no analytics. What's stored locally, in `~/Library/Application Support/Burndown/`, is quota percentages and timestamps. The one credential Burndown persists itself is the Ollama API key, which lives in its own defaults plist under `~/Library/Preferences/`; nothing else stores credentials:
 

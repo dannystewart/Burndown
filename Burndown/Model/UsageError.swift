@@ -46,6 +46,15 @@ nonisolated enum UsageError: Error, Codable, Sendable, Equatable {
         }
     }
 
+    func signInCommand(for provider: Provider) -> ProviderSignIn? {
+        guard self == .notSignedIn || self == .credentialsExpired else { return nil }
+        switch provider {
+        case .claude: return .claude
+        case .codex: return .codex
+        case .cursor, .opencodeGo, .ollamaCloud: return nil
+        }
+    }
+
     /// What the user should do, when there's something actionable.
     ///
     /// Burndown never refreshes tokens itself: both providers rotate refresh tokens, so refreshing
@@ -55,8 +64,7 @@ nonisolated enum UsageError: Error, Codable, Sendable, Equatable {
         switch self {
         case .notSignedIn, .credentialsExpired:
             switch provider {
-            case .claude: "Run `claude auth login`"
-            case .codex: "Run `codex auth login`"
+            case .claude, .codex: self.signInCommand(for: provider)?.recoverySuggestion
             case .cursor: "Sign in to Cursor and try again"
             case .opencodeGo: "Sign in at opencode.ai and try again"
             case .ollamaCloud: "Paste your API key in Burndown's Providers settings"

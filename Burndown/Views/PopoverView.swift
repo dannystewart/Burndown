@@ -177,7 +177,9 @@ private struct ProviderSection: View {
             .font(.system(size: 10, weight: .medium))
             .foregroundStyle(.orange)
 
-            if let suggestion = error.recoverySuggestion(for: self.provider) {
+            if let command = error.signInCommand(for: self.provider) {
+                self.signInRecovery(command)
+            } else if let suggestion = error.recoverySuggestion(for: self.provider) {
                 Text(suggestion)
                     .font(.system(size: 9, design: .monospaced))
                     .foregroundStyle(Color.mutedText)
@@ -186,6 +188,42 @@ private struct ProviderSection: View {
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.quaternary.opacity(0.35), in: .rect(cornerRadius: 8))
+    }
+
+    @ViewBuilder
+    private func signInRecovery(_ command: ProviderSignIn) -> some View {
+        switch self.monitor.signInStatuses[self.provider] {
+        case .waiting:
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.mini)
+                self.note("Finish signing in in your browser…")
+                Button("Cancel") { self.monitor.cancelSignIn(to: self.provider) }
+                    .buttonStyle(.borderless)
+                    .font(.system(size: 10))
+            }
+
+        case .cancelling:
+            self.note("Cancelling sign-in…")
+
+        case .refreshing:
+            self.note("Updating usage…")
+
+        case .failed, nil:
+            Button {
+                self.monitor.signIn(to: self.provider)
+            } label: {
+                Text(command.recoverySuggestion)
+                    .underline()
+                    .foregroundStyle(Color.accentColor)
+                    .font(.system(size: 9, design: .monospaced))
+            }
+            .buttonStyle(.plain)
+            if case let .failed(message) = self.monitor.signInStatuses[self.provider] {
+                Text(message)
+                    .font(.system(size: 10))
+                    .foregroundStyle(Color.mutedText)
+            }
+        }
     }
 }
 

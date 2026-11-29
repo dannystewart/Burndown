@@ -6,11 +6,19 @@ import PolyKit
 @Observable
 @MainActor
 final class UsageMonitor {
+    enum SignInStatus {
+        case waiting(Process)
+        case cancelling
+        case refreshing
+        case failed(LocalizedStringResource)
+    }
+
     private static let synchronizationInterval: TimeInterval = 15
 
     private(set) var backgroundStatus: RecorderServiceStatus = .checking
     private(set) var connectionError: String?
     private(set) var isRefreshing = false
+    private(set) var signInStatuses: [Provider: SignInStatus] = [:]
 
     private var states: Dictionary = .init(uniqueKeysWithValues: Provider.allCases.map { ($0, ProviderState.loading) })
     private var samples: [UsageSample] = []
@@ -85,6 +93,41 @@ final class UsageMonitor {
         await self.synchronize(.refreshForPopover)
     }
 
+    func signIn(to provider: Provider) {
+        guard let command = self.state(for: provider).error?.signInCommand(for: provider) else { return }
+        switch self.signInStatuses[provider] {
+        case .waiting, .cancelling, .refreshing: return
+        case .failed, nil: break
+        }
+
+        guard let process = command.makeProcess() else {
+            self.signInStatuses[provider] = .failed(
+                "Burndown couldn’t find the \(command.rawValue) CLI. Run the command in Terminal instead.",
+            )
+            return
+        }
+
+        process.terminationHandler = { [weak self] process in
+            let succeeded = process.terminationReason == .exit && process.terminationStatus == 0
+            Task { @MainActor in
+                await self?.finishSignIn(to: provider, succeeded: succeeded)
+            }
+        }
+
+        do {
+            try process.run()
+            self.signInStatuses[provider] = .waiting(process)
+        } catch {
+            self.signInStatuses[provider] = .failed("Couldn’t start sign-in. Try again or run the command in Terminal.")
+        }
+    }
+
+    func cancelSignIn(to provider: Provider) {
+        guard case let .waiting(process) = self.signInStatuses[provider], process.isRunning else { return }
+        self.signInStatuses[provider] = .cancelling
+        process.terminate()
+    }
+
     func retryBackgroundService() async {
         self.backgroundStatus = BackgroundService.prepare()
         guard self.backgroundStatus == .enabled else { return }
@@ -142,6 +185,33 @@ final class UsageMonitor {
         return windows.first { $0.id == selectedID } ?? windows.first
     }
 
+    private func finishSignIn(to provider: Provider, succeeded: Bool) async {
+        if succeeded {
+            self.signInStatuses[provider] = .refreshing
+            await self.refreshAfterSignIn(to: provider)
+            self.signInStatuses[provider] = nil
+        } else if case .cancelling = self.signInStatuses[provider] {
+            self.signInStatuses[provider] = nil
+        } else {
+            self.signInStatuses[provider] = .failed("Sign-in didn’t finish. Try again or run the command in Terminal.")
+        }
+    }
+
+    private func refreshAfterSignIn(to provider: Provider) async {
+        let signedInAt = Date.now
+        guard self.backgroundStatus == .enabled, var dashboard = await self.synchronize(.refresh) else { return }
+        // The recorder skips providers with a poll already in flight. That poll may have read the
+        // old credentials, so wait for it to finish before requesting another reading.
+        while dashboard.refreshingProviders.contains(provider) {
+            try? await Task.sleep(for: .seconds(1))
+            guard let updated = await self.synchronize(.state) else { return }
+            dashboard = updated
+        }
+        if dashboard.states[provider]?.snapshot == nil, (dashboard.lastAttempts[provider] ?? .distantPast) < signedInAt {
+            await self.refresh()
+        }
+    }
+
     private func latestUsageChange(for provider: Provider) -> Date? {
         let series = Dictionary(grouping: self.samples.filter { $0.provider == provider }) {
             "\($0.kind.rawValue)#\($0.label ?? "")"
@@ -174,7 +244,8 @@ final class UsageMonitor {
         }
     }
 
-    private func synchronize(_ operation: AgentOperation) async {
+    @discardableResult
+    private func synchronize(_ operation: AgentOperation) async -> AgentDashboard? {
         if operation != .state {
             self.isRefreshing = true
         }
@@ -188,9 +259,11 @@ final class UsageMonitor {
             let dashboard = try await self.client.request(operation)
             self.apply(dashboard)
             self.connectionError = nil
+            return dashboard
         } catch {
             self.connectionError = error.localizedDescription
             logger.warning("Couldn't synchronize with the background recorder: \(error.localizedDescription)")
+            return nil
         }
     }
 
