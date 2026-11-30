@@ -20,6 +20,7 @@
     },
   ],
   "files": [
+    { "path": "Config/PolyLog.json", "target-membership": [ "Burndown/resources" ] },
     {
       "kind": "folder",
       "path": "Burndown",

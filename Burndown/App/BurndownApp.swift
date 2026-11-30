@@ -32,6 +32,12 @@ struct BurndownApp: App {
         }
         .menuBarExtraStyle(.window)
     }
+
+    init() {
+        // Before other startup work, so a slow or failed launch is still captured.
+        logger.enableDiagnostics()
+        logger.enableRemoteDiagnostics()
+    }
 }
 
 // MARK: - BurndownAppDelegate
