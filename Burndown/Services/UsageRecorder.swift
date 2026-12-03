@@ -4,13 +4,16 @@ import PolyKit
 /// Owns provider polling and persistence inside the launchd-managed process.
 actor UsageRecorder {
     private static let backgroundRefreshInterval: TimeInterval = 180
+    private static let claudeBackgroundRefreshInterval: TimeInterval = 300
     private static let popoverRefreshInterval: TimeInterval = 60
+    private static let defaultRetryDelay: TimeInterval = 300
     private static let schedulerResolution: TimeInterval = 15
     private static let stalenessGrace: TimeInterval = 15 * 60
 
     private let repository: UsageRepository = .init()
     private var states: Dictionary = .init(uniqueKeysWithValues: Provider.allCases.map { ($0, ProviderState.loading) })
     private var lastAttempt: [Provider: Date] = [:]
+    private var retryAfter: [Provider: Date] = [:]
     private var refreshingProviders: Set<Provider> = []
     private var schedulerTask: Task<Void, Never>?
 
@@ -40,7 +43,7 @@ actor UsageRecorder {
 
         self.schedulerTask = Task { [weak self] in
             while !Task.isCancelled {
-                await self?.refreshIfOlder(than: Self.backgroundRefreshInterval)
+                await self?.refreshDueProviders(forPopover: false)
                 try? await Task.sleep(for: .seconds(Self.schedulerResolution))
             }
         }
@@ -48,12 +51,14 @@ actor UsageRecorder {
     }
 
     func dashboard() async -> AgentDashboard {
-        await AgentDashboard(
+        let samples = await self.repository.samples
+        return AgentDashboard(
             states: self.states,
-            samples: self.repository.samples,
+            samples: samples,
             refreshingProviders: self.refreshingProviders,
             lastAttempts: self.lastAttempt,
             generatedAt: .now,
+            throttledProviders: Set(self.retryAfter.keys),
         )
     }
 
@@ -64,15 +69,19 @@ actor UsageRecorder {
         case .refresh:
             await self.refresh(Provider.allCases)
         case .refreshForPopover:
-            await self.refreshIfOlder(than: Self.popoverRefreshInterval)
+            await self.refreshDueProviders(forPopover: true)
         }
         return await self.dashboard()
     }
 
-    private func refreshIfOlder(than maximumAge: TimeInterval) async {
+    private func refreshDueProviders(forPopover: Bool) async {
         let now = Date.now
         let due = Provider.allCases.filter { provider in
-            guard !self.refreshingProviders.contains(provider) else { return false }
+            let maximumAge: TimeInterval = if forPopover {
+                Self.popoverRefreshInterval
+            } else {
+                provider == .claude ? Self.claudeBackgroundRefreshInterval : Self.backgroundRefreshInterval
+            }
             if let attempted = self.lastAttempt[provider], now.timeIntervalSince(attempted) < maximumAge {
                 return false
             }
@@ -83,10 +92,12 @@ actor UsageRecorder {
     }
 
     private func refresh(_ providers: [Provider]) async {
-        let providers = providers.filter { !self.refreshingProviders.contains($0) }
+        let attemptedAt = Date.now
+        let providers = providers.filter {
+            !self.refreshingProviders.contains($0) && (self.retryAfter[$0] ?? .distantPast) <= attemptedAt
+        }
         guard !providers.isEmpty else { return }
 
-        let attemptedAt = Date.now
         for provider in providers {
             self.lastAttempt[provider] = attemptedAt
             self.refreshingProviders.insert(provider)
@@ -104,6 +115,18 @@ actor UsageRecorder {
     }
 
     private func apply(_ result: ProviderState, for provider: Provider) async {
+        if case let .failed(.rateLimited(retryAt)) = result {
+            let cachedSnapshots = await self.repository.snapshots
+            self.retryAfter[provider] = retryAt ?? .now.addingTimeInterval(Self.defaultRetryDelay)
+            if let lastGood = self.states[provider]?.snapshot ?? cachedSnapshots[provider] {
+                self.states[provider] = .loaded(lastGood)
+            } else {
+                self.states[provider] = result
+            }
+            return
+        }
+
+        self.retryAfter[provider] = nil
         switch result {
         case let .loaded(snapshot):
             await self.repository.record(snapshot)

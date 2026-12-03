@@ -11,7 +11,7 @@ nonisolated enum UsageError: Error, Codable, Sendable, Equatable {
     /// The credential store exists but couldn't be read (Keychain denial, unreadable file).
     case credentialsUnreadable(String)
     /// The provider is throttling us and we should back off.
-    case rateLimited
+    case rateLimited(retryAt: Date?)
     /// The request failed before we got a usable answer.
     case network(String)
     /// The response arrived but didn't look like we expect.

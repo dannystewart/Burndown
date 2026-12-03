@@ -41,6 +41,9 @@ nonisolated struct AgentDashboard: Codable, Sendable {
     let refreshingProviders: Set<Provider>
     let lastAttempts: [Provider: Date]
     let generatedAt: Date
+
+    /// Older recorders omit this field.
+    var throttledProviders: Set<Provider>? = nil
 }
 
 // MARK: - AgentClient

@@ -89,11 +89,18 @@ struct PopoverView: View {
 /// One provider's windows, or an explanation of why there aren't any.
 private struct ProviderSection: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
 
     let provider: Provider
     let monitor: UsageMonitor
 
     private var state: ProviderState { self.monitor.state(for: self.provider) }
+
+    private var signInLinkColor: Color {
+        self.colorScheme == .dark
+            ? Color(red: 0.55, green: 0.78, blue: 1)
+            : Color(red: 0.08, green: 0.33, blue: 0.63)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -107,6 +114,14 @@ private struct ProviderSection: View {
                 self.failure(error)
 
             case let .loaded(snapshot):
+                if self.monitor.throttledProviders.contains(self.provider) {
+                    TimelineView(.periodic(from: .now, by: 15)) { context in
+                        Text("Throttled · Updated \(Format.age(context.date.timeIntervalSince(snapshot.capturedAt)))")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.orange)
+                            .monospacedDigit()
+                    }
+                }
                 if snapshot.windows.isEmpty {
                     self.note("No quota windows reported")
                 } else {
@@ -214,8 +229,8 @@ private struct ProviderSection: View {
             } label: {
                 Text(command.recoverySuggestion)
                     .underline()
-                    .foregroundStyle(Color.accentColor)
-                    .font(.system(size: 9, design: .monospaced))
+                    .foregroundStyle(self.signInLinkColor)
+                    .font(.system(size: 10, weight: .medium, design: .monospaced))
             }
             .buttonStyle(.plain)
             if case let .failed(message) = self.monitor.signInStatuses[self.provider] {

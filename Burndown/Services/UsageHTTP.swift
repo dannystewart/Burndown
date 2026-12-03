@@ -6,6 +6,7 @@ nonisolated enum UsageHTTP {
     /// The body and final URL of a text response.
     nonisolated struct TextResponse: Sendable {
         let text: String
+
         /// Where the request actually landed. Providers that authenticate with browser cookies get
         /// silently redirected to a sign-in page when the session expires, and the final URL is the
         /// only reliable signal of that.
@@ -92,18 +93,32 @@ nonisolated enum UsageHTTP {
             break
 
         case 401, 403:
-            logger.warning("\(provider.displayName) rejected the stored token.")
+            logger.warning("\(provider.displayName) rejected the usage request (HTTP \(http.statusCode)).")
             throw .credentialsExpired
 
         case 429:
             logger.warning("\(provider.displayName) is throttling usage requests.")
-            throw .rateLimited
+            throw .rateLimited(retryAt: self.retryDate(from: http))
 
         default:
             throw .network("HTTP \(http.statusCode)")
         }
 
         return (data, http)
+    }
+
+    private static func retryDate(from response: HTTPURLResponse) -> Date? {
+        guard let header = response.value(forHTTPHeaderField: "Retry-After") else { return nil }
+        let value = header.trimmingCharacters(in: .whitespaces)
+        if let seconds = Int(value), seconds >= 0 {
+            return .now.addingTimeInterval(TimeInterval(seconds))
+        }
+
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        return formatter.date(from: value)
     }
 
     /// A short, printable prefix of a response body, for diagnosing decode failures.

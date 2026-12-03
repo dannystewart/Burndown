@@ -19,6 +19,7 @@ final class UsageMonitor {
     private(set) var connectionError: String?
     private(set) var isRefreshing = false
     private(set) var signInStatuses: [Provider: SignInStatus] = [:]
+    private(set) var throttledProviders: Set<Provider> = []
 
     private var states: Dictionary = .init(uniqueKeysWithValues: Provider.allCases.map { ($0, ProviderState.loading) })
     private var samples: [UsageSample] = []
@@ -274,6 +275,7 @@ final class UsageMonitor {
             }
         }
         self.samples = dashboard.samples
+        self.throttledProviders = dashboard.throttledProviders ?? []
         self.isRefreshing = !dashboard.refreshingProviders.isEmpty
     }
 }
