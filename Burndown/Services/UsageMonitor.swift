@@ -27,7 +27,7 @@ final class UsageMonitor {
     private var synchronizationTask: Task<Void, Never>?
 
     var lastUpdated: Date? {
-        self.visibleProviders.compactMap { self.state(for: $0).snapshot?.capturedAt }.min()
+        self.visibleProviders.compactMap { self.state(for: $0).snapshot?.capturedAt }.max()
     }
 
     /// Signed-in providers the person hasn't hidden. This is the set every menu bar surface — the
